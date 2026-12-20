@@ -1,9 +1,9 @@
 // ESP32_BRIDGE_EXAMPLE.cpp
 // Example ESP32 code for v26 Serial-to-WiFi Bridge
 // This demonstrates the basic structure needed to communicate with v26
-char arduinoDate[] = "2026-04-05";
+char arduinoDate[] = "2026-12-20";
 char firmwareName[] = "AiO_ESP32 CAN bridge";
-char arduinoVersion[] = "v 1.0.5";
+char arduinoVersion[] = "v 1.1.0";
 
 #include <Arduino.h>
 #include "driver/twai.h"  // Required for status functions
@@ -31,7 +31,8 @@ uint32_t lastStatusTime = 0;
 bool teensynDetected = false;
 
 //CANBUS communication
-uint8_t CANreceiveBuffer[16][288];
+const uint8_t CANreceiveBufferNbr = 32;
+uint8_t CANreceiveBuffer[CANreceiveBufferNbr][288];
 uint8_t AOGtoCAN[288] = { 0 };  // Forces all elements to 0
 uint8_t AOGtoCANseq = 0;
 
@@ -197,29 +198,24 @@ void loop() {
 }
 
 void CheckDataFromCAN() {
-  for (uint8_t i = 0; i < 16; i++) {
+  for (uint8_t i = 0; i < CANreceiveBufferNbr; i++) {
     if (CANreceiveBuffer[i][0] == 1) {
-      CANreceiveBuffer[i][0] = 0;  //read and ready to be re-used
-
       //format:
-      // code, loopCounter, sequence, Source, Dest, lenght, Data......., CRC (only if data > 8)
-      uint8_t buffer[256];
-      uint8_t dataLen = CANreceiveBuffer[i][5];
+      // code, loopCounter, CANsource, sequence, Source, Dest, lenght, Data......., CRC
+      uint8_t buffer[264];
+      uint8_t dataLen = CANreceiveBuffer[i][6];
       buffer[0] = 0x80;
       buffer[1] = 0x81;
-      buffer[2] = CANreceiveBuffer[i][3];
-      buffer[3] = CANreceiveBuffer[i][4];
+      buffer[2] = CANreceiveBuffer[i][4];
+      buffer[3] = CANreceiveBuffer[i][5];
       buffer[4] = dataLen;
 
-      if (dataLen > 0) {
-        memcpy(&buffer[5], &CANreceiveBuffer[i][6], dataLen);
-      }
-
+      memcpy(&buffer[5], &CANreceiveBuffer[i][7], dataLen + 1);
 
       uint8_t crc = calculateCRC(buffer, 5 + dataLen);
-      buffer[5 + dataLen] = crc;
 
-      Serial1.write(buffer, 6 + dataLen);
+      if (buffer[5 + dataLen] == crc) Serial1.write(buffer, 6 + dataLen);
+      CANreceiveBuffer[i][0] = 0;  //read and ready to be re-used
     }
   }
 }
