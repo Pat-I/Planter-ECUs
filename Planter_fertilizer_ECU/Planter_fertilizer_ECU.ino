@@ -1,8 +1,8 @@
 
 
-char arduinoDate[] = "2026-05-06";
+char arduinoDate[] = "2026-12-20";
 char firmwareName[] = "JD1770NT fertilizer ECU";
-char arduinoVersion[] = "v 1.0.1";
+char arduinoVersion[] = "v 1.1.0";
 
 bool engageFromHigh = true;
 uint8_t stopTime = 100;                    // time the solenoids remain powered if stopped, secX10, 100 is 10 sec, max 200(20sec)
@@ -89,12 +89,12 @@ const uint8_t LOOP_TIME = 100;  // 10Hz
 uint32_t lastTime = LOOP_TIME;
 uint32_t currentTime = LOOP_TIME;
 
-//communication
-uint8_t CANreceiveBuffer[16][288];
-uint8_t globalBuffer[288];
+//CANBUS communication
+const uint8_t CANreceiveBufferNbr = 32;
+uint8_t CANreceiveBuffer[CANreceiveBufferNbr][288];
 uint8_t AOGtoCAN[288] = { 0 };  // Forces all elements to 0
 uint8_t AOGtoCANseq = 0;
-void EncodeAOGtoCAN(const uint8_t* data, uint8_t dataLen, bool isSentToAOG = true);  //to make the compiler happy, probably because of the optional argument
+uint8_t globalBuffer[288];
 
 ///////for Weight serial reading/////////////////////////////////////////////////////////
 #define SerialRS485 Serial8
@@ -234,7 +234,7 @@ void loop() {
       if (isTrapOpen[i]) {
         actPos |= (1 << i);  // Set the bit at position 'i' to 1
       }
-      if(solenoidActivationTimer[i] > 1){
+      if (solenoidActivationTimer[i] > 1) {
         forcePos |= (1 << i);  // Set the bit at position 'i' to 1
       }
     }
@@ -249,16 +249,13 @@ void loop() {
     // no AOGtoCAN[8] //9 to 16
     AOGtoCAN[9] = setPos;  //1 to 8
     // no AOGtoCAN[10] = 0; // 9 to 16
-    AOGtoCAN[11] = forcePos; // 1to 8
+    AOGtoCAN[11] = forcePos;  // 1to 8
     // no AOGtoCAN[12] //9 to 16
     //do CRC
     uint8_t crc = calculateCRC(AOGtoCAN, 13);
     AOGtoCAN[13] = crc;
     EncodeAOGtoCAN(AOGtoCAN, 14);
     memset(AOGtoCAN, 0, 14);
-
-    CanCheckOldArray();
-
   }  // end of 100 ms loop
 
   CanDecode();
@@ -297,75 +294,75 @@ void loop() {
 }  // end of loop
 
 void CheckDataFromCAN() {
-  for (uint8_t i = 0; i < 16; i++) {
+  for (uint8_t i = 0; i < CANreceiveBufferNbr; i++) {
     if (CANreceiveBuffer[i][0] == 1) {
+
       CANreceiveBuffer[i][0] = 0;  //read and ready to be re-used
 
       //format:
-      // code, loopCounter, sequence, Source, Dest, lenght, Data......., CRC (only if data > 8)
-      uint8_t dataSrc = CANreceiveBuffer[i][3];
-      uint8_t dataPGN = CANreceiveBuffer[i][4];
-      uint8_t dataLen = CANreceiveBuffer[i][5];
+      // code, loopCounter, CANsource, sequence, Source, Dest, lenght, Data......., CRC
+      uint8_t dataSrc = CANreceiveBuffer[i][4];
+      uint8_t dataPGN = CANreceiveBuffer[i][5];
+      uint8_t dataLen = CANreceiveBuffer[i][6];
       globalBuffer[0] = 0x80;
       globalBuffer[1] = 0x81;
       globalBuffer[2] = dataSrc;
       globalBuffer[3] = dataPGN;
       globalBuffer[4] = dataLen;
 
-      if (dataLen > 0) {
-        memcpy(&globalBuffer[5], &CANreceiveBuffer[i][6], dataLen);
-      }
+      memcpy(&globalBuffer[5], &CANreceiveBuffer[i][7], dataLen + 1);
 
       uint8_t crc = calculateCRC(globalBuffer, 5 + dataLen);
-      globalBuffer[5 + dataLen] = crc;
+      if (dataLen > 0 && globalBuffer[5 + dataLen] == crc) {
 
-      //read the revelent PGNs
+        //read the revelent PGNs
 
-      if (dataSrc == 123)  // 7B from AOG Planter monitor
-      {
-        if (dataPGN == 160)  //A0 Height
+        if (dataSrc == 123)  // 7B from AOG Planter monitor
         {
-          //dont read 0 and 1 raw height
-          heightPlanter = globalBuffer[7];
-          //no 3
-          onThreshold = globalBuffer[9];
-          offThreshold = globalBuffer[10];
-          //no 6, 7
+          if (dataPGN == 160)  //A0 Height
+          {
+            //dont read 0 and 1 raw height
+            heightPlanter = globalBuffer[7];
+            //no 3
+            onThreshold = globalBuffer[9];
+            offThreshold = globalBuffer[10];
+            //no 6, 7
 
-          if (engageFromHigh && heightPlanter < offThreshold) isPlanterLowered = true;  //enable the solenoid from the higher point
-          else if (heightPlanter < onThreshold) isPlanterLowered = true;                //enable the solenoid from the lower point
-          if (heightPlanter > offThreshold) isPlanterLowered = false;
-        }
-        if (dataPGN == 167)  //A7 fertilizer config
-        {
-          int16_t tempInt = 0;
-          tempInt = ((int16_t)globalBuffer[5] << 8) | (uint8_t)globalBuffer[6];
-          if (tempInt < 32000 && settings.weightFactor != 0) {
-            //the kg we should 0
-            int32_t rawError = (int32_t)(((int64_t)tempInt << 20) / settings.weightFactor);
-            settings.fertilizerZero += rawError;
-            EEPROM.put(6, settings);
+            if (engageFromHigh && heightPlanter < offThreshold) isPlanterLowered = true;  //enable the solenoid from the higher point
+            else if (heightPlanter < onThreshold) isPlanterLowered = true;                //enable the solenoid from the lower point
+            if (heightPlanter > offThreshold) isPlanterLowered = false;
           }
-          uint16_t temp = 0;
-          temp = ((uint16_t)globalBuffer[7] << 8) | (uint8_t)globalBuffer[8];
-          if (temp < 32000) SetfertilizerScale(temp);
-          temp = (uint8_t)globalBuffer[9];
-          if (temp > 0) ForceStectionOn(temp);
+          if (dataPGN == 167)  //A7 fertilizer config
+          {
+            int16_t tempInt = 0;
+            tempInt = ((int16_t)globalBuffer[5] << 8) | (uint8_t)globalBuffer[6];
+            if (tempInt < 32000 && settings.weightFactor != 0) {
+              //the kg we should 0
+              int32_t rawError = (int32_t)(((int64_t)tempInt << 20) / settings.weightFactor);
+              settings.fertilizerZero += rawError;
+              EEPROM.put(6, settings);
+            }
+            uint16_t temp = 0;
+            temp = ((uint16_t)globalBuffer[7] << 8) | (uint8_t)globalBuffer[8];
+            if (temp < 32000) SetfertilizerScale(temp);
+            temp = (uint8_t)globalBuffer[9];
+            if (temp > 0) ForceStectionOn(temp);
+          }
         }
-      }
 
-      if (dataSrc == 127)  //Data from AOG
-      {
-        if (dataPGN == 239)  //FE autoSteerData
+        if (dataSrc == 127)  //Data from AOG
         {
-          AOGSpeedX10 = globalBuffer[6];
-          //Serial.print("Speed= ");
-          //Serial.println(AOGSpeedX10);
+          if (dataPGN == 239)  //FE autoSteerData
+          {
+            AOGSpeedX10 = globalBuffer[6];
+            //Serial.print("Speed= ");
+            //Serial.println(AOGSpeedX10);
 
-          rowSectionStatus[0] = globalBuffer[11];
-          rowSectionStatus[1] = globalBuffer[12];
-          millisSectionStatus = 0;
-          CheckRowStatus();
+            rowSectionStatus[0] = globalBuffer[11];
+            rowSectionStatus[1] = globalBuffer[12];
+            millisSectionStatus = 0;
+            CheckRowStatus();
+          }
         }
       }
     }

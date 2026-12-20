@@ -1,8 +1,8 @@
 
 
-char arduinoDate[] = "2026-05-10";
+char arduinoDate[] = "2026-12-20";
 char firmwareName[] = "JD1770NT main machine ECU";
-char arduinoVersion[] = "v 1.0.11";
+char arduinoVersion[] = "v 1.1.0";
 /*
 Teensy Pinout
 GND
@@ -98,12 +98,12 @@ struct __attribute__((packed)) Storage {
 };
 Storage settings;  //46 bytes
 
-//communication
-uint8_t CANreceiveBuffer[16][288];
-uint8_t globalBuffer[288];
+//CANBUS communication
+const uint8_t CANreceiveBufferNbr = 32;
+uint8_t CANreceiveBuffer[CANreceiveBufferNbr][288];
 uint8_t AOGtoCAN[288] = { 0 };  // Forces all elements to 0
 uint8_t AOGtoCANseq = 0;
-void EncodeAOGtoCAN(const uint8_t* data, uint8_t dataLen, bool isSentToAOG = true);  //to make the compiler happy, probably because of the optional argument
+uint8_t globalBuffer[288];
 
 ///////main for the pop serial reading/////////////////////////////////////////////////////////
 #define SerialPop Serial1
@@ -267,8 +267,6 @@ void loop() {
     if (counter2Hz >= 5) {
       counter2Hz = 0;
     }
-
-    CanCheckOldArray();
 
     //Send order to receive downpressure
     cellNumber++;
@@ -468,27 +466,26 @@ void loop() {
 }  // end of loop
 
 void CheckDataFromCAN() {
-  for (uint8_t i = 0; i < 16; i++) {
+  for (uint8_t i = 0; i < CANreceiveBufferNbr; i++) {
     if (CANreceiveBuffer[i][0] == 1) {
+
       CANreceiveBuffer[i][0] = 0;  //read and ready to be re-used
 
       //format:
-      // code, loopCounter, sequence, Source, Dest, lenght, Data......., CRC (only if data > 8)
-      uint8_t dataSrc = CANreceiveBuffer[i][3];
-      uint8_t dataPGN = CANreceiveBuffer[i][4];
-      uint8_t dataLen = CANreceiveBuffer[i][5];
+      // code, loopCounter, CANsource, sequence, Source, Dest, lenght, Data......., CRC
+      uint8_t dataSrc = CANreceiveBuffer[i][4];
+      uint8_t dataPGN = CANreceiveBuffer[i][5];
+      uint8_t dataLen = CANreceiveBuffer[i][6];
       globalBuffer[0] = 0x80;
       globalBuffer[1] = 0x81;
       globalBuffer[2] = dataSrc;
       globalBuffer[3] = dataPGN;
       globalBuffer[4] = dataLen;
 
-      if (dataLen > 0) {
-        memcpy(&globalBuffer[5], &CANreceiveBuffer[i][6], dataLen);
+      memcpy(&globalBuffer[5], &CANreceiveBuffer[i][7], dataLen + 1);
 
-
-        uint8_t crc = calculateCRC(globalBuffer, 5 + dataLen);
-        globalBuffer[5 + dataLen] = crc;
+      uint8_t crc = calculateCRC(globalBuffer, 5 + dataLen);
+      if (dataLen > 0 && globalBuffer[5 + dataLen] == crc) {
 
         if (dataSrc == 123 || (dataSrc == 127 && dataPGN == 239)) {
           SerialPop.write(globalBuffer, 6 + dataLen);
